@@ -97,7 +97,9 @@ controls.target.set(0,1,0); controls.enableDamping = true;
 scene.add(new THREE.HemisphereLight(0xffffff,0x9aa8bd,2));
 const key = new THREE.DirectionalLight(0xffffff,2.2); key.position.set(1,2,3); scene.add(key);
 let currentVrm=null, currentGltf=null, currentFileName='model.vrm', glbState=null, materials=[], selected=0, materialDeps=[];
-const clock = new THREE.Clock();\nlet renderFrame=0;\nconst LOW_POWER=true;
+const clock = new THREE.Clock();
+let renderFrame=0;
+const LOW_POWER=true;
 function resize(){const w=canvas.clientWidth||640,h=canvas.clientHeight||480;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
 new ResizeObserver(resize).observe(canvas.parentElement);
 function tick(){requestAnimationFrame(tick);controls.update();if(currentVrm)currentVrm.update(clock.getDelta());if(!LOW_POWER||(++renderFrame%2===0))renderer.render(scene,camera)}tick();
