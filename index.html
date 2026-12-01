@@ -29,7 +29,7 @@ button.secondary,.filebtn.secondary{background:var(--blue2);color:#3656b0}button
 </script>
 </head>
 <body>
-<header><div><div class="brand">✦ Aster <span>VRM Material Editor</span></div><div class="sub">Browser-based · VRM 0.x only · Android friendly</div></div><div class="small">v0.2 · VRM 0.x Unlit upgrade</div></header>
+<header><div><div class="brand">✦ Aster <span>VRM Material Editor</span></div><div class="sub">Browser-based · VRM 0.x only · Android friendly</div></div><div class="small">v0.3 · Emi / Mask / Matcap / Low-Lag</div></header>
 <main>
 <section class="panel">
 <h2>Model Preview</h2>
@@ -59,6 +59,18 @@ button.secondary,.filebtn.secondary{background:var(--blue2);color:#3656b0}button
 <div class="row"><label>Shade color</label><input id="shadeColor" type="color" value="#808080"></div>
 <div class="row"><label>Shading shift</label><input id="shift" type="range" min="-1" max="1" step=".01" value="0"><span id="shiftVal" class="small">0.00</span></div>
 <div class="row"><label>Shading toony</label><input id="toony" type="range" min="0" max="1" step=".01" value=".9"><span id="toonyVal" class="small">0.90</span></div>
+<hr style="border:0;border-top:1px solid var(--line);margin:15px 0">
+<div class="section-title">Emission · Emi</div>
+<div class="row"><label>Emission color</label><input id="emissionColor" type="color" value="#000000"></div>
+<div class="row"><label>Emission intensity</label><input id="emissionIntensity" type="range" min="0" max="5" step=".05" value="0"><span id="emissionVal" class="small">0.00</span></div>
+<div class="row"><label>Emission map</label><span id="emissionName" class="small">No emission map</span></div>
+<div class="actions"><label class="filebtn secondary">Add / Replace Emi Map<input id="emissionFile" type="file" accept="image/png,image/jpeg,image/webp"></label><button id="removeEmission" class="danger" disabled>Remove Emi</button></div>
+<hr style="border:0;border-top:1px solid var(--line);margin:15px 0">
+<div class="section-title">Matcap · VRM 0.x MToon Sphere Add</div>
+<div class="row"><label>Matcap</label><span id="matcapName" class="small">No Matcap</span></div>
+<div class="actions"><label class="filebtn secondary">Add / Replace Matcap<input id="matcapFile" type="file" accept="image/png,image/jpeg,image/webp"></label><button id="removeMatcap" class="danger" disabled>Remove Matcap</button></div>
+<div class="row"><label>Matcap intensity</label><input id="matcapIntensity" type="range" min="0" max="1" step=".01" value="1"><span id="matcapVal" class="small">1.00</span></div>
+<div class="small">Mask mode uses the alpha channel of the Base Color texture (or cutout transparency).</div>
 <div class="actions"><button id="apply" disabled>Apply changes</button></div>
 </div></section>
 </div>
@@ -73,7 +85,7 @@ import { VRMLoaderPlugin, MToonMaterialLoaderPlugin } from '@pixiv/three-vrm';
 const $ = (id) => document.getElementById(id);
 const canvas = $('view');
 const renderer = new THREE.WebGLRenderer({canvas, antialias:true, alpha:true});
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.6));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));\nrenderer.setSize(canvas.clientWidth || 640, canvas.clientHeight || 480, false);
 renderer.setSize(canvas.clientWidth || 640, canvas.clientHeight || 480, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
@@ -85,10 +97,10 @@ controls.target.set(0,1,0); controls.enableDamping = true;
 scene.add(new THREE.HemisphereLight(0xffffff,0x9aa8bd,2));
 const key = new THREE.DirectionalLight(0xffffff,2.2); key.position.set(1,2,3); scene.add(key);
 let currentVrm=null, currentGltf=null, currentFileName='model.vrm', glbState=null, materials=[], selected=0, materialDeps=[];
-const clock = new THREE.Clock();
+const clock = new THREE.Clock();\nlet renderFrame=0;\nconst LOW_POWER=true;
 function resize(){const w=canvas.clientWidth||640,h=canvas.clientHeight||480;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
 new ResizeObserver(resize).observe(canvas.parentElement);
-function tick(){requestAnimationFrame(tick);controls.update();if(currentVrm)currentVrm.update(clock.getDelta());renderer.render(scene,camera)}tick();
+function tick(){requestAnimationFrame(tick);controls.update();if(currentVrm)currentVrm.update(clock.getDelta());if(!LOW_POWER||(++renderFrame%2===0))renderer.render(scene,camera)}tick();
 
 function setStatus(message,type=''){ $('status').textContent=message; $('status').className='status '+type; }
 function parseGlb(buffer){
@@ -123,14 +135,20 @@ function loadControls(){
  const c=hexFromFactor(p.baseColorFactor);$('color').value=c;$('hex').value=c.slice(1).toUpperCase();$('alpha').value=p.baseColorFactor?.[3]??1;$('alphaVal').textContent=Number($('alpha').value).toFixed(2);
  $('alphaMode').value=m.alphaMode||'OPAQUE';$('cutoff').value=m.alphaCutoff??.5;$('doubleSided').checked=!!m.doubleSided;
  const ti=getTextureIndex(m);$('textureName').textContent=Number.isInteger(ti)?(glbState.json.images?.[glbState.json.textures?.[ti]?.source]?.name||'Texture '+(ti+1)):'No texture';$('removeTexture').disabled=!Number.isInteger(ti);
- const ext=m.extensions?.VRMC_materials_mtoon||{};$('shadeColor').value=hexFromFactor(ext.shadeColorFactor||[.5,.5,.5]);$('shift').value=ext.shadingShiftFactor??0;$('toony').value=ext.shadingToonyFactor??.9;$('shiftVal').textContent=Number($('shift').value).toFixed(2);$('toonyVal').textContent=Number($('toony').value).toFixed(2);
+ const vrmProp=glbState.json.extensions?.VRM?.materialProperties?.[selected]||{};
+ const ext=m.extensions?.VRMC_materials_mtoon||{};
+ const em=m.emissiveFactor||[0,0,0];$('emissionColor').value=hexFromFactor(em);$('emissionIntensity').value=Math.max(em[0],em[1],em[2]);$('emissionVal').textContent=Number($('emissionIntensity').value).toFixed(2);$('emissionName').textContent=Number.isInteger(m.emissiveTexture?.index)?'Emission texture '+(m.emissiveTexture.index+1):'No emission map';$('removeEmission').disabled=!Number.isInteger(m.emissiveTexture?.index);
+ const mt=vrmProp.textureProperties?._SphereAdd;$('matcapName').textContent=Number.isInteger(mt)?'Texture '+(mt+1):'No Matcap';$('removeMatcap').disabled=!Number.isInteger(mt);$('matcapIntensity').value=vrmProp.floatProperties?._SphereAddAmount??1;$('matcapVal').textContent=Number($('matcapIntensity').value).toFixed(2);
+ $('shadeColor').value=hexFromFactor(ext.shadeColorFactor||[.5,.5,.5]);$('shift').value=ext.shadingShiftFactor??0;$('toony').value=ext.shadingToonyFactor??.9;$('shiftVal').textContent=Number($('shift').value).toFixed(2);$('toonyVal').textContent=Number($('toony').value).toFixed(2);
  $('shader').value=m.extensions?.VRMC_materials_mtoon?'mtoon':m.extensions?.KHR_materials_unlit?'unlit':'standard';
 }
 function syncPreview(){
  if(!materialDeps[selected])return;const mat=materialDeps[selected],m=getMat(),p=m.pbrMetallicRoughness||{};
  if(mat.color&&p.baseColorFactor)mat.color.setRGB(...p.baseColorFactor.slice(0,3));
  if('opacity'in mat)mat.opacity=p.baseColorFactor?.[3]??1;
- mat.transparent=m.alphaMode==='BLEND';mat.alphaTest=m.alphaMode==='MASK'?(m.alphaCutoff??.5):0;mat.side=m.doubleSided?THREE.DoubleSide:THREE.FrontSide;mat.needsUpdate=true;
+ mat.transparent=m.alphaMode==='BLEND';mat.alphaTest=m.alphaMode==='MASK'?(m.alphaCutoff??.5):0;mat.side=m.doubleSided?THREE.DoubleSide:THREE.FrontSide;
+ if(mat.emissive&&m.emissiveFactor)mat.emissive.setRGB(...m.emissiveFactor);
+ mat.needsUpdate=true;
 }
 function addExtUsed(name){glbState.json.extensionsUsed=glbState.json.extensionsUsed||[];if(!glbState.json.extensionsUsed.includes(name))glbState.json.extensionsUsed.push(name);}
 async function refreshPreview(){
@@ -138,6 +156,7 @@ async function refreshPreview(){
  const loader=new GLTFLoader();loader.register(parser=>new VRMLoaderPlugin(parser,{mtoonMaterialPlugin:new MToonMaterialLoaderPlugin(parser)}));
  try{
   const gltf=await loader.loadAsync(url);if(currentVrm)scene.remove(currentVrm.scene);else if(currentGltf)scene.remove(currentGltf.scene);
+ if(currentGltf?.scene){currentGltf.scene.traverse(o=>{if(o.geometry)o.geometry.dispose();});}
   currentGltf=gltf;currentVrm=gltf.userData.vrm||null;scene.add(gltf.scene);materialDeps=await gltf.parser.getDependencies('material');
   $('viewer').classList.add('loaded');$('export').disabled=false;$('apply').disabled=false;$('applyShader').disabled=false;$('convertAllUnlit').disabled=false;$('resetView').disabled=false;
   const box=new THREE.Box3().setFromObject(gltf.scene);const size=box.getSize(new THREE.Vector3());const center=box.getCenter(new THREE.Vector3());controls.target.copy(center);const max=Math.max(size.x,size.y,size.z)||2;camera.position.set(center.x,center.y+max*.12,center.z+max*2.2);camera.near=max/100;camera.far=max*100;camera.updateProjectionMatrix();controls.update();
@@ -163,11 +182,20 @@ async function appendImage(file){
  state.json.textures=state.json.textures||[];const tex=state.json.textures.length;state.json.textures.push({sampler,source:image});
  state.json.buffers[0].byteLength=state.bin.length;return tex;
 }
+async function attachTexture(file,slot){const index=await appendImage(file);const m=getMat();if(slot==='emission'){m.emissiveTexture={index,texCoord:0};m.emissiveFactor=[1,1,1];}else if(slot==='matcap'){const vrm=glbState.json.extensions?.VRM;if(!vrm)throw Error('VRM extension missing.');vrm.materialProperties=vrm.materialProperties||[];while(vrm.materialProperties.length<materials.length)vrm.materialProperties.push({name:materials[vrm.materialProperties.length].name||'Material',shader:'VRM/MToon',renderQueue:2000,floatProperties:{},vectorProperties:{},textureProperties:{}});const prop=vrm.materialProperties[selected];prop.shader='VRM/MToon';prop.textureProperties=prop.textureProperties||{};prop.textureProperties._SphereAdd=index;prop.floatProperties=prop.floatProperties||{};prop.floatProperties._SphereAddAmount=Number($('matcapIntensity').value);}await refreshPreview();}
+$('emissionFile').addEventListener('change',async e=>{const f=e.target.files?.[0];if(f&&getMat())try{await attachTexture(f,'emission');loadControls();setStatus('Emission texture assigned.','ok');}catch(err){setStatus(err.message,'error');}e.target.value='';});
+$('matcapFile').addEventListener('change',async e=>{const f=e.target.files?.[0];if(f&&getMat())try{await attachTexture(f,'matcap');loadControls();setStatus('Matcap assigned to VRM 0.x MToon Sphere Add.','ok');}catch(err){setStatus(err.message,'error');}e.target.value='';});
+$('emissionIntensity').addEventListener('input',()=>{$('emissionVal').textContent=Number($('emissionIntensity').value).toFixed(2);});
+$('matcapIntensity').addEventListener('input',()=>{$('matcapVal').textContent=Number($('matcapIntensity').value).toFixed(2);});
+$('removeEmission').onclick=()=>{const m=getMat();if(m){delete m.emissiveTexture;m.emissiveFactor=[0,0,0];loadControls();setStatus('Emission map and color cleared.','ok');}};
+$('removeMatcap').onclick=()=>{const p=glbState.json.extensions?.VRM?.materialProperties?.[selected];if(p?.textureProperties)delete p.textureProperties._SphereAdd;if(p?.floatProperties)delete p.floatProperties._SphereAddAmount;loadControls();setStatus('Matcap reference removed.','ok');};
 $('textureFile').addEventListener('change',async e=>{const f=e.target.files?.[0];if(!f||!getMat())return;try{if(!['image/png','image/jpeg','image/webp'].includes(f.type))throw Error('Use PNG, JPG or WebP.');const idx=await appendImage(f);const m=getMat();m.pbrMetallicRoughness=m.pbrMetallicRoughness||{};m.pbrMetallicRoughness.baseColorTexture={index:idx,texCoord:0};await refreshPreview();setStatus('Texture added to the GLB and assigned to the selected material.','ok');}catch(err){setStatus(err.message,'error');}e.target.value='';});
 $('apply').onclick=()=>{
  const m=getMat();if(!m)return;const p=m.pbrMetallicRoughness||(m.pbrMetallicRoughness={});const c=hexToFactor($('color').value);p.baseColorFactor=[...c,Number($('alpha').value)];
  m.alphaMode=$('alphaMode').value;m.doubleSided=$('doubleSided').checked;if(m.alphaMode==='MASK')m.alphaCutoff=Math.max(0,Math.min(1,Number($('cutoff').value)||.5));else delete m.alphaCutoff;
  if(detectVersion(glbState.json)==='1.0'&&m.extensions?.VRMC_materials_mtoon){const ext=m.extensions.VRMC_materials_mtoon;ext.shadeColorFactor=hexToFactor($('shadeColor').value);ext.shadingShiftFactor=Number($('shift').value);ext.shadingToonyFactor=Number($('toony').value);}else if(detectVersion(glbState.json)==='0.x'){const prop=glbState.json.extensions?.VRM?.materialProperties?.[selected];if(prop?.shader==='VRM/MToon'){prop.vectorProperties=prop.vectorProperties||{};prop.floatProperties=prop.floatProperties||{};prop.vectorProperties._Color=[...c,Number($('alpha').value)];prop.vectorProperties._ShadeColor=[...hexToFactor($('shadeColor').value),1];prop.floatProperties._ShadeShift=Number($('shift').value);prop.floatProperties._ShadeToony=Number($('toony').value);}}
+ m.emissiveFactor=hexToFactor($('emissionColor').value).map(v=>v*Number($('emissionIntensity').value));if(Number.isInteger(m.emissiveTexture?.index))m.emissiveFactor=[1,1,1];
+ const vrmProp=glbState.json.extensions?.VRM?.materialProperties?.[selected];if(vrmProp?.shader==='VRM/MToon'){vrmProp.floatProperties=vrmProp.floatProperties||{};vrmProp.floatProperties._SphereAddAmount=Number($('matcapIntensity').value);}
  syncPreview();setStatus('Material changes applied. Export when ready.','ok');
 };
 function vrm0UnlitShader(material){
